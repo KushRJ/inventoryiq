@@ -1,0 +1,1 @@
+{"description":"Zero-cost static demand & reorder planner: per-SKU forecasting, safety stock, reorder points, ABC classification and purchase-order suggestions, entirely in the browser.","license":"MIT","name":"inventoryiq","private":true,"scripts":{"start":"python3 -m http.server 8000","test":"node --test"},"type":"module","version":"1.0.0"}
