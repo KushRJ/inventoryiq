@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>InventoryIQ — demand &amp; reorder planner in your browser</title>
+  <meta name="description" content="Forecast SKU demand, compute safety stock and reorder points, flag stock-out and dead-stock risk, and generate a purchase-order suggestion. Classical forecasting, entirely client-side — no server, no API keys, your data never leaves the tab.">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to planner</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="30" height="30"><rect width="32" height="32" rx="7" fill="#121a2a"/><path d="M7 9h18M7 16h12M7 23h15" stroke="#5b9dff" stroke-width="3" stroke-linecap="round"/><path d="M21 20l3 3 4-5" stroke="#f5b544" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round" transform="translate(-3 1)"/></svg>
+        </span>
+        <div>
+          <p class="brand-name">InventoryIQ</p>
+          <p class="brand-sub">Demand &amp; reorder planner</p>
+        </div>
+      </div>
+      <nav aria-label="Project links">
+        <a href="https://github.com/KushRJ/inventoryiq">GitHub</a>
+        <a href="https://kushrj.github.io">Portfolio</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="wrap">
+    <section class="hero" aria-labelledby="page-title">
+      <h1 id="page-title">Know what to reorder, <span class="grad">before you run out.</span></h1>
+      <p class="lede">
+        InventoryIQ forecasts demand per SKU, computes safety stock and reorder points from your
+        chosen service level, flags stock-out and dead-stock risk, classifies SKUs ABC, and drafts
+        an editable purchase order — the planning loop a spreadsheet usually does by hand, running
+        here at zero cost.
+      </p>
+      <p class="badges">
+        <span class="badge badge-accent">Classical forecasting in your browser — no server, no API keys</span>
+        <span class="badge">Your data never leaves this tab</span>
+        <span class="badge">No ML / LLM claims — moving average + trend, textbook formulas</span>
+      </p>
+    </section>
+
+    <section class="panel" aria-labelledby="data-heading">
+      <div class="panel-head">
+        <h2 id="data-heading">1 · Data</h2>
+        <p id="dataset-status" class="muted" role="status">Loading the bundled sample dataset…</p>
+      </div>
+
+      <div class="data-grid">
+        <div>
+          <label for="csv-file">Upload a CSV file</label>
+          <input type="file" id="csv-file" accept=".csv,text/csv">
+          <p class="hint">
+            One row per SKU per day, header
+            <code>sku,date,units,stock,lead_time_days,unit_cost</code>.
+            <code>stock</code>, <code>lead_time_days</code> and <code>unit_cost</code> may repeat on
+            every row — the most recent row per SKU is its current snapshot. Parsed locally;
+            nothing is uploaded anywhere.
+          </p>
+          <div class="btn-row">
+            <button type="button" id="load-sample" class="btn btn-ghost">Reload bundled sample</button>
+            <button type="button" id="download-sample" class="btn btn-ghost">Download sample CSV</button>
+          </div>
+        </div>
+        <div>
+          <label for="csv-paste">…or paste CSV text</label>
+          <textarea id="csv-paste" rows="6" spellcheck="false"
+            placeholder="sku,date,units,stock,lead_time_days,unit_cost&#10;SKU-1,2026-12-01,14,120,7,9.50&#10;SKU-1,2026-12-02,11,120,7,9.50"></textarea>
+          <button type="button" id="load-paste" class="btn">Plan from pasted CSV</button>
+        </div>
+      </div>
+
+      <div id="data-error" class="alert alert-error" role="alert" hidden></div>
+      <div id="data-warnings" class="alert alert-warn" hidden></div>
+    </section>
+
+    <section class="panel" aria-labelledby="settings-heading">
+      <div class="panel-head">
+        <h2 id="settings-heading">2 · Planning settings</h2>
+        <p class="muted">Safety stock = z × σ<sub>daily</sub> × √lead time · Reorder point = avg daily demand × lead time + safety stock</p>
+      </div>
+      <div class="settings-grid">
+        <div>
+          <label for="service-level">Service level</label>
+          <select id="service-level">
+            <option value="90">90% (z = 1.28)</option>
+            <option value="95" selected>95% (z = 1.64)</option>
+            <option value="99">99% (z = 2.33)</option>
+          </select>
+          <p class="hint">Higher service level = more safety stock, fewer stock-outs, more cash tied up.</p>
+        </div>
+        <div>
+          <label for="horizon">Forecast / cover horizon</label>
+          <select id="horizon">
+            <option value="14">14 days</option>
+            <option value="30" selected>30 days</option>
+          </select>
+          <p class="hint">Suggested order qty covers this horizon's forecast + safety stock − stock on hand.</p>
+        </div>
+        <div>
+          <label class="check-label" for="seasonal">
+            <input type="checkbox" id="seasonal">
+            Weekly seasonal-naive forecast
+          </label>
+          <p class="hint">Off: 50/50 blend of 14-day moving average and linear trend. On: repeat the last 7 days (captures weekday/weekend pattern, ignores trend).</p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="kpi-heading">
+      <h2 id="kpi-heading" class="sr-only">Dashboard</h2>
+      <div class="kpi-grid" id="kpi-grid"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="chart-heading">
+      <div class="panel-head">
+        <h2 id="chart-heading">3 · SKU demand &amp; forecast</h2>
+        <div>
+          <label for="chart-sku">SKU</label>
+          <select id="chart-sku"></select>
+        </div>
+      </div>
+      <canvas id="sku-chart" role="img" aria-label="Line chart of selected SKU daily demand history and forecast"></canvas>
+      <p id="chart-caption" class="muted"></p>
+      <details>
+        <summary>Chart data as text</summary>
+        <p id="chart-data-text" class="muted"></p>
+      </details>
+    </section>
+
+    <section class="panel" aria-labelledby="table-heading">
+      <div class="panel-head">
+        <h2 id="table-heading">4 · SKU plan</h2>
+        <p class="muted">ABC by demand-value share (units × unit cost — a revenue-share proxy; the input has no selling price). Dead stock = &gt;180 days of cover.</p>
+      </div>
+      <div class="filter-row">
+        <div>
+          <label for="table-filter">Filter SKUs</label>
+          <input type="search" id="table-filter" placeholder="Type to filter by SKU name…">
+        </div>
+        <div>
+          <label for="flag-filter">Show</label>
+          <select id="flag-filter">
+            <option value="all">All SKUs</option>
+            <option value="risk">At/below reorder point</option>
+            <option value="high">High stock-out risk</option>
+            <option value="dead">Dead stock</option>
+            <option value="A">ABC class A</option>
+            <option value="B">ABC class B</option>
+            <option value="C">ABC class C</option>
+          </select>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table id="sku-table">
+          <caption class="sr-only">Per-SKU demand, safety stock, reorder point, days of cover, risk and ABC class. Column headers are buttons that sort the table.</caption>
+          <thead><tr id="sku-table-head"></tr></thead>
+          <tbody id="sku-table-body"></tbody>
+        </table>
+      </div>
+      <p id="table-empty" class="empty" hidden>No SKUs match this filter. Clear the filter to see the full plan.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="po-heading">
+      <div class="panel-head">
+        <h2 id="po-heading">5 · Suggested purchase order</h2>
+        <p class="muted">SKUs at/below their reorder point. Quantities are editable — totals and exports follow your edits.</p>
+      </div>
+      <div class="table-scroll">
+        <table id="po-table">
+          <caption class="sr-only">Suggested purchase order lines with editable order quantities</caption>
+          <thead>
+            <tr>
+              <th scope="col">SKU</th><th scope="col">ABC</th><th scope="col">Risk</th>
+              <th scope="col" class="num">Stock</th><th scope="col" class="num">Reorder point</th>
+              <th scope="col" class="num">Forecast demand</th><th scope="col" class="num">Safety stock</th>
+              <th scope="col" class="num">Order qty</th><th scope="col" class="num">Unit cost</th>
+              <th scope="col" class="num">Line cost</th>
+            </tr>
+          </thead>
+          <tbody id="po-table-body"></tbody>
+          <tfoot id="po-table-foot"></tfoot>
+        </table>
+      </div>
+      <p id="po-empty" class="empty" hidden>Nothing to order — no SKU is at/below its reorder point at these settings. 🎉</p>
+      <div class="btn-row">
+        <button type="button" id="reset-po" class="btn btn-ghost">Reset quantities to suggested</button>
+        <button type="button" id="export-po" class="btn">Export PO as CSV</button>
+        <button type="button" id="export-report" class="btn">Export Markdown planning report</button>
+      </div>
+      <p class="hint">Exports are generated in your browser and downloaded locally. Review quantities before ordering — no pack sizes, MOQs or budgets are applied.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="method-heading">
+      <h2 id="method-heading">How it works — honestly</h2>
+      <ul class="method-list">
+        <li><strong>Forecast:</strong> classical only. Default is a 50/50 blend of the 14-day moving average and a least-squares linear trend (clamped at zero); the toggle switches to weekly seasonal-naive. No machine learning, no LLM.</li>
+        <li><strong>Safety stock:</strong> z × σ × √lead time, with σ the population standard deviation of daily demand and z from your service level (90/95/99%). Lead time is treated as fixed.</li>
+        <li><strong>Risk:</strong> high when days of cover ≤ lead time (you could stock out before a delivery lands), medium when stock is at/below the reorder point, otherwise low. Dead stock = more than 180 days of cover.</li>
+        <li><strong>Privacy:</strong> everything runs client-side in this tab. No server, no API keys, no tracking, no network calls — it works from <code>file://</code> and on GitHub Pages.</li>
+        <li><strong>Limits:</strong> promotions, price changes, supplier disruptions, pack sizes/MOQs and warehouse capacity are not modelled. Treat the PO as a draft to review, not an order to send blind.</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="wrap site-footer">
+    <p>InventoryIQ · part of <a href="https://kushrj.github.io">Kush Jain's portfolio</a> · MIT licensed · zero-cost static site (vanilla HTML/CSS/JS, no build step)</p>
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
